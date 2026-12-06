@@ -47,6 +47,21 @@ OPERATIONS = [
         "group": "Thresholding",
     },
     {
+        "id": "otsu_threshold",
+        "label": "Otsu Threshold (2 classes)",
+        "group": "Thresholding",
+    },
+    {
+        "id": "spectral_threshold",
+        "label": "Spectral Thresholding (Multi-level Otsu)",
+        "group": "Thresholding",
+    },
+    {
+        "id": "local_threshold_mean",
+        "label": "Local Adaptive Threshold (Mean, Integral Image)",
+        "group": "Thresholding",
+    },
+    {
         "id": "awgn",
         "label": "Add White Gaussian Noise (AWGN)",
         "group": "Noise & Spatial Smoothing",

@@ -44,6 +44,7 @@ export interface ProcessParams {
   iter_diff: number;
   local_win: number;
   local_c: number;
+  spec_classes: number;
   noise_mean: number;
   noise_sigma: number;
   sp_amount: number;
