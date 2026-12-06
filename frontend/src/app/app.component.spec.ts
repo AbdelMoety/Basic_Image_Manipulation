@@ -279,5 +279,127 @@ describe('AppComponent', () => {
         expect(app.canFurther(app.runs[0])).toBe(true);
       });
     });
+
+    describe('unsupervised segmentation section (k-means & region growing)', () => {
+      const ready = async (op: string) => {
+        pick();
+        httpMock.expectOne('/api/upload/').flush({ image_id: ID, url: '/media/src.png' });
+        app.selectedOperation = op;
+        app.onOperationChange();
+      };
+
+      it('shows the right controls for each operation', () => {
+        const expected: Record<string, [boolean, boolean, boolean, boolean]> = {
+          // op: [showKmeans, showRegion, showRegionSeeded, showRegionAuto]
+          kmeans_seg: [true, false, false, false],
+          region_grow_seeded: [false, true, true, false],
+          region_grow_auto: [false, true, false, true],
+          sobel: [false, false, false, false],
+        };
+        for (const [op, [km, rg, seeded, auto]] of Object.entries(expected)) {
+          app.selectedOperation = op;
+          app.onOperationChange();
+          expect([app.showKmeans, app.showRegion, app.showRegionSeeded, app.showRegionAuto]).toEqual([km, rg, seeded, auto]);
+          expect(app.showSeg).toBe(op !== 'sobel');
+        }
+      });
+
+      it('sends the k-means settings', async () => {
+        await ready('kmeans_seg');
+        app.params.seg_k = 6;
+        app.params.seg_space = 'rgb';
+        app.params.seg_spatial = 0.4;
+        const done = app.process();
+        await tick();
+        const req = httpMock.expectOne('/api/process/');
+        const body = req.request.body as FormData;
+        expect(body.get('filter_type')).toBe('kmeans_seg');
+        expect(body.get('image_id')).toBe(ID);
+        expect(body.get('seg_k')).toBe('6');
+        expect(body.get('seg_space')).toBe('rgb');
+        expect(body.get('seg_spatial')).toBe('0.4');
+        expect(body.get('seg_max_size')).toBe('400');
+        expect(body.get('rg_seeds')).toBeNull();
+        req.flush({ processed_image: '/media/out.png', info: 'ok' });
+        await done;
+      });
+
+      it('does not call the backend for seeded growing before any seed is placed', async () => {
+        await ready('region_grow_seeded');
+        await app.process();
+        expect(app.error).toContain('seed');
+        httpMock.expectNone('/api/process/');
+      });
+
+      it('sends seeds as row/col fractions of the image, plus the region-growing settings', async () => {
+        await ready('region_grow_seeded');
+        app.imgW = 101;
+        app.imgH = 51;
+        app.openDraw();
+        app.onDrawDown({
+          clientX: 50,
+          clientY: 25,
+          currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 101, height: 51 }) },
+        } as unknown as PointerEvent);
+        app.confirmDraw();
+        expect(app.seeds).toEqual([[50, 25]]);
+        expect(app.drawOpen).toBe(false);
+
+        app.params.rg_thresh = 20;
+        app.params.rg_criterion = 'seed';
+        app.params.rg_connectivity = 4;
+        const done = app.process();
+        await tick();
+        const req = httpMock.expectOne('/api/process/');
+        const body = req.request.body as FormData;
+        expect(body.get('filter_type')).toBe('region_grow_seeded');
+        expect(JSON.parse(body.get('rg_seeds') as string)).toEqual([[0.5, 0.5]]);
+        expect(body.get('rg_thresh')).toBe('20');
+        expect(body.get('rg_criterion')).toBe('seed');
+        expect(body.get('rg_connectivity')).toBe('4');
+        req.flush({ processed_image: '/media/out.png', info: 'ok' });
+        await done;
+      });
+
+      it('lets a single click be confirmed as a seed (a contour needs three)', async () => {
+        await ready('region_grow_seeded');
+        app.openDraw();
+        app.draft = [[3, 4]];
+        app.confirmDraw();
+        expect(app.seeds.length).toBe(1);
+
+        app.selectedOperation = 'contour_measure';
+        app.onOperationChange();
+        app.openDraw();
+        app.draft = [[3, 4]];
+        app.confirmDraw();
+        expect(app.contour.length).toBe(0);
+        expect(app.drawOpen).toBe(true);
+      });
+
+      it('automatic growing needs no seeds and sends the minimum region size', async () => {
+        await ready('region_grow_auto');
+        app.params.rg_min_pct = 0.5;
+        const done = app.process();
+        await tick();
+        const req = httpMock.expectOne('/api/process/');
+        const body = req.request.body as FormData;
+        expect(body.get('rg_seeds')).toBeNull();
+        expect(body.get('rg_min_pct')).toBe('0.5');
+        req.flush({ processed_image: '/media/out.png', info: 'ok' });
+        await done;
+      });
+
+      it('keeps the gray toggle and treats results as figures', async () => {
+        await ready('kmeans_seg');
+        expect(app.showGrayToggle).toBe(true);
+        const done = app.process();
+        await tick();
+        httpMock.expectOne('/api/process/').flush({ processed_image: '/media/out.png' });
+        await done;
+        expect(app.runs[0].isChart).toBe(true);
+        expect(app.canFurther(app.runs[0])).toBe(false);
+      });
+    });
   });
 });

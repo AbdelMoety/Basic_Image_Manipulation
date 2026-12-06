@@ -128,6 +128,21 @@ OPERATIONS = [
         "label": "SIFT Feature Matching (NCC)",
         "group": "Feature Matching (SIFT)",
     },
+    {
+        "id": "kmeans_seg",
+        "label": "K-means Segmentation (Gray / Colour)",
+        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+    },
+    {
+        "id": "region_grow_seeded",
+        "label": "Region Growing (Seeded)",
+        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+    },
+    {
+        "id": "region_grow_auto",
+        "label": "Region Growing (Automatic, no seeds)",
+        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+    },
 ]
 
 
