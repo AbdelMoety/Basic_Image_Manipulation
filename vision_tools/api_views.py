@@ -48,7 +48,7 @@ OPERATIONS = [
     },
     {
         "id": "otsu_threshold",
-        "label": "Otsu Threshold (2 classes)",
+        "label": "Otsu Threshold (Manual)",
         "group": "Thresholding",
     },
     {

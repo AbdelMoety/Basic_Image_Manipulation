@@ -15,7 +15,7 @@ VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
-THRESH_NB_OPS = ("otsu_threshold", "spectral_threshold", "local_threshold_mean")   # CV_A4.ipynb
+THRESH_NB_OPS = ("spectral_threshold", "local_threshold_mean")   # CV_A4.ipynb
 
 
 def _get_shifted_fft(fs: FileSystemStorage, content_hash: str, image: np.ndarray):
@@ -38,6 +38,25 @@ def _get_shifted_fft(fs: FileSystemStorage, content_hash: str, image: np.ndarray
     np.save(tmp_path, fft_shifted)
     os.replace(tmp_path, cache_path)
     return fft_shifted, False
+
+
+def otsu_threshold(gray: np.ndarray):
+    """Otsu's method (notebook version): returns (best threshold, its between-class variance)."""
+    hist, _ = np.histogram(gray, bins=256, range=(0, 256))
+    p = hist / hist.sum()
+    intensity = np.arange(256)
+    thresholds, variances = [], []
+    for candidate in range(256):
+        c_0_p, c_1_p = p[:candidate + 1], p[candidate + 1:]
+        c_0_i, c_1_i = intensity[:candidate + 1], intensity[candidate + 1:]
+        w_0, w_1 = c_0_p.sum(), c_1_p.sum()
+        if w_0 > 0 and w_1 > 0:
+            m_0 = (c_0_p * c_0_i).sum() / w_0
+            m_1 = (c_1_p * c_1_i).sum() / w_1
+            thresholds.append(candidate)
+            variances.append(w_0 * w_1 * (m_0 - m_1) ** 2)
+    best = int(np.argmax(variances))
+    return thresholds[best], variances[best]
 
 
 def _fmt_stages(tm: dict) -> str:
@@ -620,6 +639,13 @@ def process_image_upload(request_files, request_post):
                 f"Local Gaussian Thresholding (Window: {local_win}×{local_win}, C: {local_c})"
             )
 
+        elif operation == "otsu_threshold":
+            # Notebook Otsu: grey-scale the scan, find T, then reuse the shared binary threshold.
+            gray = image_store.load_gray(img1_id, img1)
+            otsu_t, otsu_var = otsu_threshold(gray)
+            result_img = utils.threshold_img(gray, threshold=otsu_t)
+            context["info"] = f"Otsu Threshold T = {otsu_t} (between-class variance {otsu_var:.4f})"
+
         elif operation in THRESH_NB_OPS:
             # Project 4(a): the notebook's spectral (multi-Otsu) and local-mean thresholding (spectral_local.py).
             # They work on one grey channel, so a colour upload is converted first (same as the toggle).
@@ -627,8 +653,7 @@ def process_image_upload(request_files, request_post):
             if operation == "local_threshold_mean":
                 result_img, context["info"] = spectral_local.run_local_mean(gray, local_win, local_c)
             else:
-                classes = 2 if operation == "otsu_threshold" else spec_classes
-                result_img, context["info"] = spectral_local.run_spectral(gray, classes)
+                result_img, context["info"] = spectral_local.run_spectral(gray, spec_classes)
 
         elif operation == "equalize":
             result_img, _, _ = utils.manual_equalize(img1_work)

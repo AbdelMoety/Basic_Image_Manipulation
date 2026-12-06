@@ -42,8 +42,8 @@ const SIFT_MATCH_OPS = new Set(['sift_match_ssd', 'sift_match_ncc']);
 const SEG_OPS = new Set(['kmeans_seg', 'region_grow_seeded', 'region_grow_auto']);
 const REGION_OPS = new Set(['region_grow_seeded', 'region_grow_auto']);
 
-/** Project 4(a) notebook thresholding: Otsu / spectral give a figure (original | histogram | result); local mean gives a plain binary image. */
-const SPECTRAL_OPS = new Set(['otsu_threshold', 'spectral_threshold']);
+/** Project 4(a) notebook thresholding: spectral gives a figure (original | histogram | result); Otsu and local mean give a plain binary image. */
+const SPECTRAL_OPS = new Set(['spectral_threshold']);
 const LOCAL_OPS = new Set(['local_threshold', 'local_threshold_mean']);
 
 /** Corner detectors: grayscale conversion and resizing happen on the server. */
@@ -319,7 +319,7 @@ export class AppComponent implements OnInit {
   get showLocal(): boolean {
     return LOCAL_OPS.has(this.op);
   }
-  /** Spectral thresholding picks the number of grey-level classes (Otsu is fixed at 2). */
+  /** Spectral thresholding picks the number of grey-level classes. */
   get showSpectral(): boolean {
     return this.op === 'spectral_threshold';
   }
