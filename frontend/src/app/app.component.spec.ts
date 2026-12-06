@@ -280,6 +280,61 @@ describe('AppComponent', () => {
       });
     });
 
+    describe('notebook thresholding (Otsu, spectral, local mean)', () => {
+      const ready = async (op: string) => {
+        pick();
+        httpMock.expectOne('/api/upload/').flush({ image_id: ID, url: '/media/src.png' });
+        app.selectedOperation = op;
+        app.onOperationChange();
+      };
+
+      it('shows the class count only for spectral thresholding and window/C for both local thresholds', () => {
+        const expected: Record<string, [boolean, boolean]> = {
+          // op: [showSpectral, showLocal]
+          otsu_threshold: [false, false],
+          spectral_threshold: [true, false],
+          local_threshold: [false, true],
+          local_threshold_mean: [false, true],
+          sobel: [false, false],
+        };
+        for (const [op, [spectral, local]] of Object.entries(expected)) {
+          app.selectedOperation = op;
+          app.onOperationChange();
+          expect([app.showSpectral, app.showLocal]).toEqual([spectral, local]);
+        }
+      });
+
+      it('sends the number of classes and treats the Otsu / spectral result as a figure', async () => {
+        await ready('spectral_threshold');
+        app.params.spec_classes = 4;
+        const done = app.process();
+        await tick();
+        const req = httpMock.expectOne('/api/process/');
+        const body = req.request.body as FormData;
+        expect(body.get('filter_type')).toBe('spectral_threshold');
+        expect(body.get('spec_classes')).toBe('4');
+        req.flush({ processed_image: '/media/out.png', info: 'ok' });
+        await done;
+        expect(app.runs[0].isChart).toBe(true);
+      });
+
+      it('sends window size and C for the local mean threshold and keeps the result reusable', async () => {
+        await ready('local_threshold_mean');
+        app.params.local_win = 31;
+        app.params.local_c = -5;
+        const done = app.process();
+        await tick();
+        const req = httpMock.expectOne('/api/process/');
+        const body = req.request.body as FormData;
+        expect(body.get('filter_type')).toBe('local_threshold_mean');
+        expect(body.get('local_win')).toBe('31');
+        expect(body.get('local_c')).toBe('-5');
+        req.flush({ processed_image: '/media/out.png', info: 'ok' });
+        await done;
+        expect(app.runs[0].isChart).toBe(false);
+      });
+    });
+
     describe('unsupervised segmentation section (k-means & region growing)', () => {
       const ready = async (op: string) => {
         pick();

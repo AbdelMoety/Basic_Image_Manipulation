@@ -222,6 +222,12 @@
             <input type="number" [(ngModel)]="params.local_c" step="0.5" />
           </label>
         }
+        @if (showSpectral) {
+          <label class="row half">
+            <span class="lbl">Classes</span>
+            <input type="number" [(ngModel)]="params.spec_classes" min="3" max="6" step="1" />
+          </label>
+        }
         @if (showNoise) {
           <label class="row half">
             <span class="lbl">Noise mean</span>

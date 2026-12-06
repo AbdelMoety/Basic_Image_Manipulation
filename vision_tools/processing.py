@@ -9,11 +9,13 @@ from . import utils
 from . import image_store
 from . import sift
 from . import unsupervised_seg
+from . import spectral_local
 
 VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
+THRESH_NB_OPS = ("otsu_threshold", "spectral_threshold", "local_threshold_mean")   # CV_A4.ipynb
 
 
 def _get_shifted_fft(fs: FileSystemStorage, content_hash: str, image: np.ndarray):
@@ -144,6 +146,7 @@ def process_image_upload(request_files, request_post):
     rg_criterion = request_post.get("rg_criterion") or "mean"
     rg_connectivity = int(float(request_post.get("rg_connectivity") or 8))
     rg_min_pct = float(request_post.get("rg_min_pct") or 0.3)
+    spec_classes = int(float(request_post.get("spec_classes") or 3))
 
     if kernel_size < 3:
         kernel_size = 3
@@ -616,6 +619,16 @@ def process_image_upload(request_files, request_post):
             context["info"] = (
                 f"Local Gaussian Thresholding (Window: {local_win}×{local_win}, C: {local_c})"
             )
+
+        elif operation in THRESH_NB_OPS:
+            # Project 4(a): the notebook's spectral (multi-Otsu) and local-mean thresholding (spectral_local.py).
+            # They work on one grey channel, so a colour upload is converted first (same as the toggle).
+            gray = image_store.load_gray(img1_id, img1)
+            if operation == "local_threshold_mean":
+                result_img, context["info"] = spectral_local.run_local_mean(gray, local_win, local_c)
+            else:
+                classes = 2 if operation == "otsu_threshold" else spec_classes
+                result_img, context["info"] = spectral_local.run_spectral(gray, classes)
 
         elif operation == "equalize":
             result_img, _, _ = utils.manual_equalize(img1_work)

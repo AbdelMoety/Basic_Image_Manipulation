@@ -269,3 +269,93 @@ class SegmentationApiTests(TestCase):
         res = self.client.post("/api/process/", {"filter_type": "kmeans_seg", "image": png_upload(np.zeros((20, 20), np.uint8))})
         self.assertEqual(res.status_code, 400)
         self.assertIn("too small", res.json()["error"])
+
+# ------------------------------------------------------------------ Project 4(a): spectral + local mean thresholding
+from . import spectral_local
+
+THRESH_NB_IDS = ["otsu_threshold", "spectral_threshold", "local_threshold_mean"]
+
+
+def three_mode_image(size=60, seed=11):
+    """Three well separated grey populations (dark / mid / bright), shuffled."""
+    rng = np.random.default_rng(seed)
+    px = np.concatenate([rng.normal(40, 12, size * size // 3), rng.normal(120, 15, size * size // 3),
+                         rng.normal(210, 10, size * size - 2 * (size * size // 3))])
+    rng.shuffle(px)
+    return np.clip(px, 0, 255).astype(np.uint8).reshape(size, size)
+
+
+class SpectralLocalPortTests(TestCase):
+    """The fast NumPy versions must give exactly what the notebook's loop code gives."""
+
+    def test_histogram(self):
+        img = three_mode_image()
+        self.assertTrue((spectral_local.fast_histogram(img) == spectral_local.calculate_histogram(img)).all())
+
+    def test_multi_otsu_matches_notebook(self):
+        img = three_mode_image(40)
+        for k in (2, 3):
+            self.assertEqual(spectral_local.fast_multi_otsu(img, k), spectral_local.multi_otsu_threshold(img, k))
+
+    def test_three_classes_find_the_three_modes(self):
+        t = spectral_local.fast_multi_otsu(three_mode_image(), 3)
+        self.assertTrue(40 < t[0] < 120 < t[1] < 210, t)
+
+    def test_apply_matches_notebook(self):
+        img = three_mode_image(40)
+        for t in ([100], [79, 158], [30, 90, 150]):
+            self.assertTrue((spectral_local.fast_apply_multi_threshold(img, t)
+                             == spectral_local.apply_multi_threshold(img, t)).all())
+
+    def test_local_mean_matches_notebook(self):
+        img = textured_image(48)
+        for win, c in ((3, 0), (15, 5), (31, -5)):
+            self.assertTrue((spectral_local.fast_local_thresholding(img, win, c)
+                             == spectral_local.local_thresholding(img, win, c)).all(), (win, c))
+
+    def test_too_few_grey_levels(self):
+        self.assertIsNone(spectral_local.fast_multi_otsu(np.zeros((20, 20), np.uint8), 3))
+
+
+class ThresholdingNotebookApiTests(TestCase):
+    def setUp(self):
+        self.media = tempfile.mkdtemp()
+        self.override = override_settings(MEDIA_ROOT=self.media)
+        self.override.enable()
+        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+        self.addCleanup(self.override.disable)
+
+    def post(self, op, color=False, **extra):
+        img = three_mode_image()
+        if color:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        return self.client.post("/api/process/", {"filter_type": op, "image": png_upload(img), **extra})
+
+    def test_operations_are_listed_in_the_thresholding_group(self):
+        ops = self.client.get("/api/operations/").json()["operations"]
+        group = [o["id"] for o in ops if o["group"] == "Thresholding"]
+        self.assertEqual(group[-3:], THRESH_NB_IDS)
+        self.assertEqual(len({o["id"] for o in ops}), len(ops))
+
+    def test_every_operation_runs_on_gray_and_colour(self):
+        for color in (False, True):
+            for op in THRESH_NB_IDS:
+                res = self.post(op, color)
+                self.assertEqual(res.status_code, 200, (op, color, res.content))
+                self.assertIn("processed_image", res.json())
+
+    def test_spectral_reports_thresholds_for_the_chosen_classes(self):
+        info = self.post("spectral_threshold", spec_classes="3").json()["info"]
+        self.assertIn("3 classes", info)
+        self.assertEqual(self.post("otsu_threshold").json()["info"].count("Otsu"), 1)
+
+    def test_local_mean_uses_window_and_c(self):
+        info = self.post("local_threshold_mean", local_win="21", local_c="-3").json()["info"]
+        self.assertIn("21×21", info)
+        self.assertIn("C = -3", info)
+
+    def test_parameter_validation(self):
+        bad = [("spectral_threshold", {"spec_classes": "1"}), ("spectral_threshold", {"spec_classes": "9"}),
+               ("local_threshold_mean", {"local_win": "301"})]
+        for op, extra in bad:
+            self.assertEqual(self.post(op, **extra).status_code, 400, (op, extra))

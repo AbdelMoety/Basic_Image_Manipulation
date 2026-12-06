@@ -18,6 +18,9 @@ const AUTO_GRAY_OPS = new Set([
   'threshold',
   'iter_threshold',
   'local_threshold',
+  'otsu_threshold',
+  'spectral_threshold',
+  'local_threshold_mean',
   'equalize',
   'auto_canny',
   'manual_canny',
@@ -39,11 +42,15 @@ const SIFT_MATCH_OPS = new Set(['sift_match_ssd', 'sift_match_ncc']);
 const SEG_OPS = new Set(['kmeans_seg', 'region_grow_seeded', 'region_grow_auto']);
 const REGION_OPS = new Set(['region_grow_seeded', 'region_grow_auto']);
 
+/** Project 4(a) notebook thresholding: Otsu / spectral give a figure (original | histogram | result); local mean gives a plain binary image. */
+const SPECTRAL_OPS = new Set(['otsu_threshold', 'spectral_threshold']);
+const LOCAL_OPS = new Set(['local_threshold', 'local_threshold_mean']);
+
 /** Corner detectors: grayscale conversion and resizing happen on the server. */
 const CORNER_OPS = new Set(['harris', 'lambda_minus']);
 
 /** Outputs that are annotated figures/charts: viewable and savable, but not reusable as an input. */
-const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS]);
+const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...SPECTRAL_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -94,6 +101,7 @@ export class AppComponent implements OnInit {
     iter_diff: 0.001,
     local_win: 15,
     local_c: 5.0,
+    spec_classes: 3,
     noise_mean: 0,
     noise_sigma: 25,
     sp_amount: 0.05,
@@ -307,8 +315,13 @@ export class AppComponent implements OnInit {
   get showIterDiff(): boolean {
     return this.op === 'iter_threshold';
   }
+  /** Both local thresholds share window size and C. */
   get showLocal(): boolean {
-    return this.op === 'local_threshold';
+    return LOCAL_OPS.has(this.op);
+  }
+  /** Spectral thresholding picks the number of grey-level classes (Otsu is fixed at 2). */
+  get showSpectral(): boolean {
+    return this.op === 'spectral_threshold';
   }
   get showNoise(): boolean {
     return this.op === 'awgn';
@@ -611,7 +624,7 @@ export class AppComponent implements OnInit {
     }
 
     const numericKeys: (keyof ProcessParams)[] = [
-      'kernel_size', 'sigma', 'canny_low', 'canny_high', 'thresh_val', 'iter_diff', 'local_win', 'local_c',
+      'kernel_size', 'sigma', 'canny_low', 'canny_high', 'thresh_val', 'iter_diff', 'local_win', 'local_c', 'spec_classes',
       'noise_mean', 'noise_sigma', 'sp_amount', 'sp_salt_ratio', 'uniform_low', 'uniform_high',
       'cutoff_low', 'cutoff_high', 'alpha', 'beta', 'hough_thresh',
       'circle_r_min', 'circle_r_max', 'circle_ratio', 'circle_min_dist', 'circle_max',
