@@ -6,7 +6,10 @@ import numpy as np
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 
+import json
+
 from . import sift
+from . import unsupervised_seg
 
 SIFT_IDS = ["sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc"]
 
@@ -141,3 +144,128 @@ class SiftApiTests(TestCase):
         res = self.post("sobel")
         self.assertEqual(res.status_code, 200, res.content)
         self.assertIn("processed_image", res.json())
+
+
+SEG_IDS = ["kmeans_seg", "region_grow_seeded", "region_grow_auto"]
+SEG_GROUP = "Unsupervised Segmentation (K-means & Region Growing)"
+
+
+def blocks_image(color=False, size=(160, 200), seed=1):
+    """Three flat, slightly noisy regions: easy for both k-means and region growing."""
+    rng = np.random.default_rng(seed)
+    h, w = size
+    if color:
+        img = np.zeros((h, w, 3), np.uint8)
+        img[:] = (200, 120, 40)
+        img[h // 4: 3 * h // 4, w // 4: 3 * w // 4] = (30, 40, 200)
+        img[2 * h // 5: 3 * h // 5, 2 * w // 5: 3 * w // 5] = (40, 200, 220)
+    else:
+        img = np.zeros((h, w), np.uint8)
+        img[:, w // 3: 2 * w // 3] = 110
+        img[h // 3: 2 * h // 3, 2 * w // 5: 3 * w // 5] = 220
+    return np.clip(img + rng.normal(0, 4, img.shape), 0, 255).astype(np.uint8)
+
+
+class SegmentationAlgorithmTests(TestCase):
+    def test_gray_picture_stored_as_rgb_is_detected_as_gray(self):
+        g = blocks_image()
+        img, kind = unsupervised_seg.prepare_image(cv2.cvtColor(g, cv2.COLOR_GRAY2BGR))
+        self.assertEqual(kind, "gray")
+        self.assertEqual(img.shape, g.shape)
+        self.assertEqual(unsupervised_seg.prepare_image(blocks_image(color=True))[1], "color")
+
+    def test_gray_with_jpeg_style_chroma_noise_is_still_gray(self):
+        rng = np.random.default_rng(5)
+        bgr = cv2.cvtColor(blocks_image(), cv2.COLOR_GRAY2BGR).astype(int)
+        bgr[..., 0] += rng.integers(0, 3, bgr.shape[:2])                 # tiny per-channel differences ...
+        bgr[10:14, 10:14] = (250, 20, 20)                                # ... and a few coloured pixels (a stamp)
+        img, kind = unsupervised_seg.prepare_image(np.clip(bgr, 0, 255).astype(np.uint8))
+        self.assertEqual((kind, img.ndim), ("gray", 2))
+
+    def test_big_images_are_scaled_to_max_side(self):
+        img, _ = unsupervised_seg.prepare_image(np.zeros((600, 1000), np.uint8), max_side=400)
+        self.assertEqual(max(img.shape), 400)
+
+    def test_kmeans_recovers_three_gray_levels(self):
+        img, _ = unsupervised_seg.prepare_image(blocks_image())
+        s = unsupervised_seg.kmeans_segment(img, 3)
+        self.assertEqual(len(np.unique(s.labels)), 3)
+        self.assertGreater(s.psnr, 30)
+
+    def test_seeded_growing_fills_the_seeded_block(self):
+        img, _ = unsupervised_seg.prepare_image(blocks_image())
+        lab = unsupervised_seg.region_grow(unsupervised_seg.rg_features(img),
+                                           unsupervised_seg.to_px([(0.5, 0.5)], img.shape), 15)
+        self.assertGreater((lab > 0).mean(), 0.02)          # the bright block ...
+        self.assertLess((lab > 0).mean(), 0.5)              # ... and not the whole image
+
+    def test_auto_growing_finds_the_real_regions_without_noise_speckle(self):
+        # blocks_image has 4 true regions (left / middle / right stripe + the bright block); a few
+        # tiny noise regions may survive the merge step, but never the hundreds a raw pass leaves.
+        img, _ = unsupervised_seg.prepare_image(blocks_image())
+        lab = unsupervised_seg.region_grow_auto(unsupervised_seg.rg_features(img), 12, min_size=50)
+        self.assertGreaterEqual(lab.max(), 4)
+        self.assertLessEqual(lab.max(), 15)
+
+
+class SegmentationApiTests(TestCase):
+    def setUp(self):
+        self.media = tempfile.mkdtemp()
+        self.override = override_settings(MEDIA_ROOT=self.media)
+        self.override.enable()
+        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+        self.addCleanup(self.override.disable)
+
+    def post(self, op, color=False, **extra):
+        return self.client.post("/api/process/", {"filter_type": op, "image": png_upload(blocks_image(color)), **extra})
+
+    def test_section_is_in_the_operations_list_and_nothing_else_moved(self):
+        ops = self.client.get("/api/operations/").json()["operations"]
+        self.assertEqual([o["id"] for o in ops if o["group"] == SEG_GROUP], SEG_IDS)
+        self.assertEqual(len({o["id"] for o in ops}), len(ops))
+        self.assertEqual([o["id"] for o in ops if o["group"] == "Feature Matching (SIFT)"], SIFT_IDS)
+
+    def test_every_operation_runs_on_gray_and_colour(self):
+        extra = {"region_grow_seeded": {"rg_seeds": json.dumps([[0.5, 0.5]])}}
+        for color in (False, True):
+            for op in SEG_IDS:
+                res = self.post(op, color, **extra.get(op, {}))
+                self.assertEqual(res.status_code, 200, (op, color, res.content))
+                body = res.json()
+                self.assertIn("processed_image", body, op)
+                self.assertTrue(body["info"], op)
+
+    def test_kmeans_options(self):
+        res = self.post("kmeans_seg", True, seg_k="5", seg_space="rgb", seg_spatial="0.4")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn("RGB + position", res.json()["info"])
+
+    def test_gray_toggle_forces_gray_on_a_colour_image(self):
+        res = self.post("kmeans_seg", True, convert_gray="on")
+        self.assertIn("gray image", res.json()["info"])
+
+    def test_seeded_needs_seeds(self):
+        res = self.post("region_grow_seeded")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("seed", res.json()["error"])
+
+    def test_parameter_validation(self):
+        seeds = {"rg_seeds": json.dumps([[0.5, 0.5]])}
+        bad = [
+            ("kmeans_seg", {"seg_k": "1"}), ("kmeans_seg", {"seg_k": "50"}),
+            ("kmeans_seg", {"seg_space": "hsv"}), ("kmeans_seg", {"seg_spatial": "5"}),
+            ("kmeans_seg", {"seg_max_size": "10"}), ("kmeans_seg", {"seg_max_size": "5000"}),
+            ("region_grow_seeded", {**seeds, "rg_thresh": "-3"}),
+            ("region_grow_seeded", {**seeds, "rg_criterion": "x"}),
+            ("region_grow_seeded", {**seeds, "rg_connectivity": "6"}),
+            ("region_grow_seeded", {"rg_seeds": json.dumps([[1.5, 0.5]])}),
+            ("region_grow_seeded", {"rg_seeds": "not json"}),
+            ("region_grow_auto", {"rg_min_pct": "80"}),
+        ]
+        for op, extra in bad:
+            self.assertEqual(self.post(op, **extra).status_code, 400, (op, extra))
+
+    def test_tiny_image_gives_clean_error(self):
+        res = self.client.post("/api/process/", {"filter_type": "kmeans_seg", "image": png_upload(np.zeros((20, 20), np.uint8))})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("too small", res.json()["error"])

@@ -8,10 +8,12 @@ import numpy as np
 from . import utils
 from . import image_store
 from . import sift
+from . import unsupervised_seg
 
 VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
+SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
 
 
 def _get_shifted_fft(fs: FileSystemStorage, content_hash: str, image: np.ndarray):
@@ -134,6 +136,14 @@ def process_image_upload(request_files, request_post):
     corner_sigma = float(request_post.get("corner_sigma") or 1.5)
     corner_radius = int(float(request_post.get("corner_radius") or 5))
     corner_max_size = int(float(request_post.get("corner_max_size") or 400))
+    seg_k = int(float(request_post.get("seg_k") or 4))
+    seg_space = request_post.get("seg_space") or "lab"
+    seg_spatial = float(request_post.get("seg_spatial") or 0.0)
+    seg_max_size = int(float(request_post.get("seg_max_size") or unsupervised_seg.MAX_SIDE))
+    rg_thresh = float(request_post.get("rg_thresh") or 12.0)
+    rg_criterion = request_post.get("rg_criterion") or "mean"
+    rg_connectivity = int(float(request_post.get("rg_connectivity") or 8))
+    rg_min_pct = float(request_post.get("rg_min_pct") or 0.3)
 
     if kernel_size < 3:
         kernel_size = 3
@@ -492,6 +502,57 @@ def process_image_upload(request_files, request_post):
                 if not len(kps1) or not len(kps2):
                     parts.append("an image has no keypoints: try a lower contrast threshold")
                 context["info"] = " | ".join(parts)
+
+        elif operation in SEG_OPS:
+            # Project 4(b): the notebook's own k-means / region-growing code (unsupervised_seg.py).
+            # Gray / colour is decided from the image itself (or forced gray by the grayscale toggle).
+            if not 2 * unsupervised_seg.MIN_SIDE_PX <= seg_max_size <= unsupervised_seg.MAX_SIDE_LIMIT:
+                raise ValueError(
+                    f"Max image size: need {2 * unsupervised_seg.MIN_SIDE_PX}-{unsupervised_seg.MAX_SIDE_LIMIT}px "
+                    "(region growing is pure Python, so large images are capped)."
+                )
+
+            if operation == "kmeans_seg":
+                if not 2 <= seg_k <= 12:
+                    raise ValueError("Number of clusters k: need 2-12.")
+                if seg_space not in unsupervised_seg.KMEANS_SPACES:
+                    raise ValueError("Colour space must be 'rgb' or 'lab'.")
+                if not 0 <= seg_spatial <= 2:
+                    raise ValueError("Position weight: need 0-2 (0 = colour only).")
+                result_img, context["info"] = unsupervised_seg.run_kmeans(
+                    img1_work, seg_k, space=seg_space, spatial_weight=seg_spatial, max_side=seg_max_size
+                )
+            else:
+                if not 0 < rg_thresh <= 255:
+                    raise ValueError("Threshold T must be greater than 0 and at most 255.")
+                if rg_criterion not in unsupervised_seg.CRITERIA:
+                    raise ValueError("Criterion must be 'mean' or 'seed'.")
+                if rg_connectivity not in unsupervised_seg.CONNECTIVITIES:
+                    raise ValueError("Connectivity must be 4 or 8.")
+
+                if operation == "region_grow_seeded":
+                    raw = request_post.get("rg_seeds")
+                    if not raw:
+                        raise ValueError("Place at least one seed first (Place seeds button).")
+                    try:
+                        seeds = [(float(r), float(c)) for r, c in json.loads(raw)]
+                    except (ValueError, TypeError):
+                        raise ValueError("Seeds are not valid: expected a list of [row, col] fractions.")
+                    if not 1 <= len(seeds) <= 20:
+                        raise ValueError("Use between 1 and 20 seeds.")
+                    if any(not (0 <= r <= 1 and 0 <= c <= 1) for r, c in seeds):
+                        raise ValueError("Seeds must lie inside the image.")
+                    result_img, context["info"] = unsupervised_seg.run_region_seeded(
+                        img1_work, seeds, rg_thresh, criterion=rg_criterion,
+                        connectivity=rg_connectivity, max_side=seg_max_size,
+                    )
+                else:
+                    if not 0 < rg_min_pct <= 50:
+                        raise ValueError("Smallest region: need more than 0 and at most 50 % of the image.")
+                    result_img, context["info"] = unsupervised_seg.run_region_auto(
+                        img1_work, rg_thresh, min_pct=rg_min_pct, criterion=rg_criterion,
+                        connectivity=rg_connectivity, max_side=seg_max_size,
+                    )
 
         elif operation in CORNER_OPS:
             if corner_sigma <= 0:

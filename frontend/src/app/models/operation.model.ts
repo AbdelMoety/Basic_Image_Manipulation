@@ -66,6 +66,14 @@ export interface ProcessParams {
   sift_edge_ratio: number;
   sift_max_size: number;
   sift_draw: number;
+  seg_k: number;
+  seg_space: string;
+  seg_spatial: number;
+  seg_max_size: number;
+  rg_thresh: number;
+  rg_criterion: string;
+  rg_connectivity: number;
+  rg_min_pct: number;
 }
 
 /** The two output windows. */

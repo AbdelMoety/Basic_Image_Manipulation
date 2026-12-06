@@ -321,6 +321,64 @@
             <input type="number" [(ngModel)]="params.corner_max_size" min="64" max="1000" step="50" />
           </label>
         }
+        @if (showSeg) {
+          <label class="row half">
+            <span class="lbl">Max image size (px)</span>
+            <input type="number" [(ngModel)]="params.seg_max_size" min="64" max="800" step="50" />
+          </label>
+        }
+        @if (showKmeans) {
+          <label class="row half">
+            <span class="lbl">Clusters (k)</span>
+            <input type="number" [(ngModel)]="params.seg_k" min="2" max="12" step="1" />
+          </label>
+          <label class="row half">
+            <span class="lbl">Colour space</span>
+            <select [(ngModel)]="params.seg_space" name="seg_space">
+              <option value="lab">CIE-Lab</option>
+              <option value="rgb">RGB</option>
+            </select>
+          </label>
+          <label class="row half">
+            <span class="lbl">Position weight (0–2)</span>
+            <input type="number" [(ngModel)]="params.seg_spatial" min="0" max="2" step="0.1" />
+          </label>
+          <p class="meta">Gray images are clustered on intensity only; colour space and position weight apply to colour images (0 = colour only).</p>
+        }
+        @if (showRegion) {
+          <label class="row half">
+            <span class="lbl">Threshold T</span>
+            <input type="number" [(ngModel)]="params.rg_thresh" min="1" max="255" step="1" />
+          </label>
+          <label class="row half">
+            <span class="lbl">Criterion</span>
+            <select [(ngModel)]="params.rg_criterion" name="rg_criterion">
+              <option value="mean">Running mean</option>
+              <option value="seed">Seed value</option>
+            </select>
+          </label>
+          <label class="row half">
+            <span class="lbl">Connectivity</span>
+            <select [(ngModel)]="params.rg_connectivity" name="rg_connectivity">
+              <option [ngValue]="8">8-connected</option>
+              <option [ngValue]="4">4-connected</option>
+            </select>
+          </label>
+        }
+        @if (showRegionSeeded) {
+          <div class="row">
+            <button type="button" class="mini" (click)="openDraw()">Place seeds</button>
+            <span class="meta">{{ seeds.length ? seeds.length + ' seed(s) placed' : 'no seeds yet' }}</span>
+          </div>
+          <p class="meta">T is in grey levels (gray image) or ΔE in Lab (colour image).</p>
+        }
+        @if (showRegionAuto) {
+          <label class="row half">
+            <span class="lbl">Smallest region (% of image)</span>
+            <input type="number" [(ngModel)]="params.rg_min_pct" min="0.05" max="50" step="0.05" />
+          </label>
+          <p class="meta">No seeds needed: the whole image is partitioned, then regions below the minimum size are merged.</p>
+        }
         @if (showHybridWeights) {
           <label class="row half">
             <span class="lbl">Alpha</span>
@@ -470,9 +528,13 @@
   <div class="modal" role="dialog" aria-modal="true">
     <div class="modal-card">
       <header class="modal-head">
-        <strong>Draw the initial contour around the object</strong>
+        <strong>{{ showRegionSeeded ? 'Place the seeds inside the regions to grow' : 'Draw the initial contour around the object' }}</strong>
       </header>
-      <p class="meta">Click around the object to add points in order. The points are joined by lines and the shape closes automatically.</p>
+      @if (showRegionSeeded) {
+        <p class="meta">Click inside each region you want to extract. Every seed grows its own region.</p>
+      } @else {
+        <p class="meta">Click around the object to add points in order. The points are joined by lines and the shape closes automatically.</p>
+      }
 
       <div class="draw-wrap">
         <img [src]="primaryPreview" alt="Image to outline" (load)="onDrawImgLoad($event)" draggable="false" />
@@ -481,11 +543,14 @@
           preserveAspectRatio="none"
           (pointerdown)="onDrawDown($event)"
         >
-          @if (draft.length > 1) {
+          @if (draft.length > 1 && !showRegionSeeded) {
             <polygon [attr.points]="polyPoints" fill="rgba(255,255,0,0.12)" stroke="yellow" [attr.stroke-width]="marker * 0.6" />
           }
           @for (p of draft; track $index) {
             <circle [attr.cx]="p[0]" [attr.cy]="p[1]" [attr.r]="marker" fill="red" />
+            @if (showRegionSeeded) {
+              <text [attr.x]="p[0] + marker * 1.6" [attr.y]="p[1] - marker * 1.2" [attr.font-size]="marker * 4" fill="yellow" stroke="black" [attr.stroke-width]="marker * 0.25">{{ $index + 1 }}</text>
+            }
           }
         </svg>
       </div>
@@ -495,7 +560,7 @@
         <button type="button" class="mini" (click)="undoPoint()" [disabled]="!draft.length">Undo</button>
         <button type="button" class="mini" (click)="clearDraft()" [disabled]="!draft.length">Clear</button>
         <button type="button" class="mini" (click)="cancelDraw()">Cancel</button>
-        <button type="button" class="submit" (click)="confirmDraw()" [disabled]="draft.length < 3">Use contour</button>
+        <button type="button" class="submit" (click)="confirmDraw()" [disabled]="draft.length < (showRegionSeeded ? 1 : 3)">{{ showRegionSeeded ? 'Use seeds' : 'Use contour' }}</button>
       </footer>
     </div>
   </div>

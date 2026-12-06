@@ -35,11 +35,15 @@ const AUTO_GRAY_OPS = new Set([
 const SIFT_OPS = new Set(['sift_scale_space', 'sift_keypoints', 'sift_match_ssd', 'sift_match_ncc']);
 const SIFT_MATCH_OPS = new Set(['sift_match_ssd', 'sift_match_ncc']);
 
+/** Unsupervised segmentation (Project 4b): gray/colour is detected on the server, so the gray toggle stays available. */
+const SEG_OPS = new Set(['kmeans_seg', 'region_grow_seeded', 'region_grow_auto']);
+const REGION_OPS = new Set(['region_grow_seeded', 'region_grow_auto']);
+
 /** Corner detectors: grayscale conversion and resizing happen on the server. */
 const CORNER_OPS = new Set(['harris', 'lambda_minus']);
 
 /** Outputs that are annotated figures/charts: viewable and savable, but not reusable as an input. */
-const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS]);
+const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -118,6 +122,14 @@ export class AppComponent implements OnInit {
     corner_sigma: 1.5,
     corner_radius: 5,
     corner_max_size: 400,
+    seg_k: 4,
+    seg_space: 'lab',
+    seg_spatial: 0,
+    seg_max_size: 400,
+    rg_thresh: 12,
+    rg_criterion: 'mean',
+    rg_connectivity: 8,
+    rg_min_pct: 0.3,
   };
 
   /** Shapes to detect on the Manual Canny edge map (any combination, or none). */
@@ -145,6 +157,12 @@ export class AppComponent implements OnInit {
   draft: [number, number][] = [];
   imgW = 1;
   imgH = 1;
+
+  // ---- seeded region growing: seeds placed in the same dialog ----
+  /** Committed seeds, [x, y] in IMAGE pixels (what the dialog shows). */
+  seeds: [number, number][] = [];
+  /** The same seeds as [row, col] fractions of the image size (what the backend receives). */
+  private seedFractions: [number, number][] = [];
 
   /** Finished runs, newest first. */
   runs: RunEntry[] = [];
@@ -200,6 +218,23 @@ export class AppComponent implements OnInit {
   /** Scale space & DoG only visualise the pyramid, so the keypoint thresholds don't apply. */
   get showSiftThresholds(): boolean {
     return this.showSift && this.op !== 'sift_scale_space';
+  }
+  /** All three segmentation operations share the working-size setting. */
+  get showSeg(): boolean {
+    return SEG_OPS.has(this.op);
+  }
+  get showKmeans(): boolean {
+    return this.op === 'kmeans_seg';
+  }
+  /** Seeded and automatic region growing share threshold, criterion and connectivity. */
+  get showRegion(): boolean {
+    return REGION_OPS.has(this.op);
+  }
+  get showRegionSeeded(): boolean {
+    return this.op === 'region_grow_seeded';
+  }
+  get showRegionAuto(): boolean {
+    return this.op === 'region_grow_auto';
   }
   get showCorner(): boolean {
     return CORNER_OPS.has(this.op);
@@ -298,7 +333,7 @@ export class AppComponent implements OnInit {
       this.showKernel || this.showSigma || this.showCannyThresh || this.showThresh ||
       this.showIterDiff || this.showLocal || this.showNoise || this.showSaltPepper ||
       this.showHough || this.showCircles || this.showEllipses || this.needsContour || this.showUniform || this.showCutoffLow || this.showCutoffHigh || this.showHybridWeights ||
-      this.showSift || this.showCorner || this.showGrayToggle
+      this.showSift || this.showCorner || this.showSeg || this.showGrayToggle
     );
   }
 
@@ -398,7 +433,8 @@ export class AppComponent implements OnInit {
       this.error = 'Upload Image 1 first.';
       return;
     }
-    this.draft = this.contour.map((p) => [...p] as [number, number]);
+    const current = this.showRegionSeeded ? this.seeds : this.contour;
+    this.draft = current.map((p) => [...p] as [number, number]);
     this.drawOpen = true;
   }
 
@@ -441,6 +477,19 @@ export class AppComponent implements OnInit {
   }
 
   confirmDraw(): void {
+    if (this.showRegionSeeded) {
+      if (this.draft.length < 1) {
+        return;
+      }
+      this.seeds = this.draft;
+      // Fractions keep the seeds valid whatever size the server works at.
+      this.seedFractions = this.seeds.map(
+        ([x, y]) => [y / Math.max(1, this.imgH - 1), x / Math.max(1, this.imgW - 1)] as [number, number],
+      );
+      this.drawOpen = false;
+      this.info = `${this.seeds.length} seed(s) placed.`;
+      return;
+    }
     if (this.draft.length < 3) {
       return;
     }
@@ -469,6 +518,8 @@ export class AppComponent implements OnInit {
     const file = (event.target as HTMLInputElement).files?.[0] ?? null;
     this.chainStep = 0;
     this.contour = [];
+    this.seeds = [];
+    this.seedFractions = [];
     this.setPrimary(file, false);
   }
 
@@ -503,6 +554,10 @@ export class AppComponent implements OnInit {
     }
     if (this.needsContour && this.contour.length < 3) {
       this.error = 'Draw the initial contour first.';
+      return;
+    }
+    if (this.showRegionSeeded && this.seeds.length < 1) {
+      this.error = 'Place at least one seed first (Place seeds button).';
       return;
     }
 
@@ -545,6 +600,16 @@ export class AppComponent implements OnInit {
       }
     }
 
+    if (this.showRegionSeeded) {
+      form.append('rg_seeds', JSON.stringify(this.seedFractions));
+    }
+    if (this.showKmeans) {
+      form.append('seg_space', this.params.seg_space);
+    }
+    if (this.showRegion) {
+      form.append('rg_criterion', this.params.rg_criterion);
+    }
+
     const numericKeys: (keyof ProcessParams)[] = [
       'kernel_size', 'sigma', 'canny_low', 'canny_high', 'thresh_val', 'iter_diff', 'local_win', 'local_c',
       'noise_mean', 'noise_sigma', 'sp_amount', 'sp_salt_ratio', 'uniform_low', 'uniform_high',
@@ -554,6 +619,7 @@ export class AppComponent implements OnInit {
       'snake_points', 'snake_alpha', 'snake_beta', 'snake_gamma', 'snake_iters', 'snake_radius',
       'sift_ratio', 'sift_contrast', 'sift_edge_ratio', 'sift_max_size', 'sift_draw',
       'harris_k', 'harris_thresh', 'lm_thresh', 'corner_sigma', 'corner_radius', 'corner_max_size',
+      'seg_k', 'seg_spatial', 'seg_max_size', 'rg_thresh', 'rg_connectivity', 'rg_min_pct',
     ];
     for (const key of numericKeys) {
       const value = this.params[key];
