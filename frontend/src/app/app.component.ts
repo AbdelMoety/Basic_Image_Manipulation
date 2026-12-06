@@ -42,15 +42,18 @@ const SIFT_MATCH_OPS = new Set(['sift_match_ssd', 'sift_match_ncc']);
 const SEG_OPS = new Set(['kmeans_seg', 'region_grow_seeded', 'region_grow_auto']);
 const REGION_OPS = new Set(['region_grow_seeded', 'region_grow_auto']);
 
-/** Project 4(a) notebook thresholding: spectral gives a figure (original | histogram | result); Otsu and local mean give a plain binary image. */
-const SPECTRAL_OPS = new Set(['spectral_threshold']);
+/** Agglomerative / Mean Shift clustering (notebook): gray or colour is detected on the server. */
+const CLUSTER_OPS = new Set(['agglo_seg', 'meanshift_seg']);
+
+/** Project 4(a) notebook thresholding: Otsu / spectral give a figure (original | histogram | result); local mean gives a plain binary image. */
+const SPECTRAL_OPS = new Set(['otsu_threshold', 'spectral_threshold']);
 const LOCAL_OPS = new Set(['local_threshold', 'local_threshold_mean']);
 
 /** Corner detectors: grayscale conversion and resizing happen on the server. */
 const CORNER_OPS = new Set(['harris', 'lambda_minus']);
 
 /** Outputs that are annotated figures/charts: viewable and savable, but not reusable as an input. */
-const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...SPECTRAL_OPS]);
+const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -138,6 +141,10 @@ export class AppComponent implements OnInit {
     rg_criterion: 'mean',
     rg_connectivity: 8,
     rg_min_pct: 0.3,
+    cl_k: 5,
+    cl_linkage: 'ward',
+    cl_quantile: 0.1,
+    cl_width: 100,
   };
 
   /** Shapes to detect on the Manual Canny edge map (any combination, or none). */
@@ -244,6 +251,16 @@ export class AppComponent implements OnInit {
   get showRegionAuto(): boolean {
     return this.op === 'region_grow_auto';
   }
+  /** Agglomerative and Mean Shift share the working-width setting. */
+  get showCluster(): boolean {
+    return CLUSTER_OPS.has(this.op);
+  }
+  get showAgglo(): boolean {
+    return this.op === 'agglo_seg';
+  }
+  get showMeanShift(): boolean {
+    return this.op === 'meanshift_seg';
+  }
   get showCorner(): boolean {
     return CORNER_OPS.has(this.op);
   }
@@ -319,7 +336,7 @@ export class AppComponent implements OnInit {
   get showLocal(): boolean {
     return LOCAL_OPS.has(this.op);
   }
-  /** Spectral thresholding picks the number of grey-level classes. */
+  /** Spectral thresholding picks the number of grey-level classes (Otsu is fixed at 2). */
   get showSpectral(): boolean {
     return this.op === 'spectral_threshold';
   }
@@ -346,7 +363,7 @@ export class AppComponent implements OnInit {
       this.showKernel || this.showSigma || this.showCannyThresh || this.showThresh ||
       this.showIterDiff || this.showLocal || this.showNoise || this.showSaltPepper ||
       this.showHough || this.showCircles || this.showEllipses || this.needsContour || this.showUniform || this.showCutoffLow || this.showCutoffHigh || this.showHybridWeights ||
-      this.showSift || this.showCorner || this.showSeg || this.showGrayToggle
+      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showGrayToggle
     );
   }
 
@@ -622,6 +639,9 @@ export class AppComponent implements OnInit {
     if (this.showRegion) {
       form.append('rg_criterion', this.params.rg_criterion);
     }
+    if (this.showAgglo) {
+      form.append('cl_linkage', this.params.cl_linkage);
+    }
 
     const numericKeys: (keyof ProcessParams)[] = [
       'kernel_size', 'sigma', 'canny_low', 'canny_high', 'thresh_val', 'iter_diff', 'local_win', 'local_c', 'spec_classes',
@@ -633,6 +653,7 @@ export class AppComponent implements OnInit {
       'sift_ratio', 'sift_contrast', 'sift_edge_ratio', 'sift_max_size', 'sift_draw',
       'harris_k', 'harris_thresh', 'lm_thresh', 'corner_sigma', 'corner_radius', 'corner_max_size',
       'seg_k', 'seg_spatial', 'seg_max_size', 'rg_thresh', 'rg_connectivity', 'rg_min_pct',
+      'cl_k', 'cl_quantile', 'cl_width',
     ];
     for (const key of numericKeys) {
       const value = this.params[key];

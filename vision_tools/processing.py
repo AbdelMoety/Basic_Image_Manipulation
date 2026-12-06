@@ -15,6 +15,7 @@ VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
+CLUSTER_SEG_OPS = ("agglo_seg", "meanshift_seg")                     # Agglomerative_MeanShift_segmentation.ipynb (code in utils.py)
 THRESH_NB_OPS = ("spectral_threshold", "local_threshold_mean")   # CV_A4.ipynb
 
 
@@ -166,6 +167,10 @@ def process_image_upload(request_files, request_post):
     rg_connectivity = int(float(request_post.get("rg_connectivity") or 8))
     rg_min_pct = float(request_post.get("rg_min_pct") or 0.3)
     spec_classes = int(float(request_post.get("spec_classes") or 3))
+    cl_k = int(float(request_post.get("cl_k") or 5))
+    cl_linkage = request_post.get("cl_linkage") or "ward"
+    cl_quantile = float(request_post.get("cl_quantile") or 0.1)
+    cl_width = int(float(request_post.get("cl_width") or utils.CLUSTER_DEFAULT_WIDTH))
 
     if kernel_size < 3:
         kernel_size = 3
@@ -575,6 +580,29 @@ def process_image_upload(request_files, request_post):
                         img1_work, rg_thresh, min_pct=rg_min_pct, criterion=rg_criterion,
                         connectivity=rg_connectivity, max_side=seg_max_size,
                     )
+
+        elif operation in CLUSTER_SEG_OPS:
+            # Agglomerative / Mean Shift notebook (utils.py). Gray vs colour is decided from the
+            # image itself (or forced gray by the grayscale toggle), like K-means above.
+            if not utils.CLUSTER_MIN_WIDTH <= cl_width <= utils.CLUSTER_MAX_WIDTH:
+                raise ValueError(
+                    f"Working width: need {utils.CLUSTER_MIN_WIDTH}-{utils.CLUSTER_MAX_WIDTH}px "
+                    "(these methods cluster every pixel, so the image is shrunk first)."
+                )
+            if operation == "agglo_seg":
+                if not 2 <= cl_k <= 20:
+                    raise ValueError("Number of clusters: need 2-20.")
+                if cl_linkage not in utils.CLUSTER_LINKAGES:
+                    raise ValueError("Linkage must be 'ward', 'average', 'complete' or 'single'.")
+                result_img, context["info"] = utils.run_agglomerative(
+                    img1_work, cl_k, linkage=cl_linkage, width=cl_width
+                )
+            else:
+                if not 0.01 <= cl_quantile <= 0.5:
+                    raise ValueError("Bandwidth quantile: need 0.01-0.5.")
+                result_img, context["info"] = utils.run_meanshift(
+                    img1_work, quantile=cl_quantile, width=cl_width
+                )
 
         elif operation in CORNER_OPS:
             if corner_sigma <= 0:

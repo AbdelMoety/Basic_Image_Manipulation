@@ -146,17 +146,27 @@ OPERATIONS = [
     {
         "id": "kmeans_seg",
         "label": "K-means Segmentation (Gray / Colour)",
-        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+        "group": "Unsupervised Segmentation (Clustering & Region Growing)",
+    },
+    {
+        "id": "agglo_seg",
+        "label": "Agglomerative Clustering Segmentation (Gray / Colour)",
+        "group": "Unsupervised Segmentation (Clustering & Region Growing)",
+    },
+    {
+        "id": "meanshift_seg",
+        "label": "Mean Shift Segmentation (Gray / Colour)",
+        "group": "Unsupervised Segmentation (Clustering & Region Growing)",
     },
     {
         "id": "region_grow_seeded",
         "label": "Region Growing (Seeded)",
-        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+        "group": "Unsupervised Segmentation (Clustering & Region Growing)",
     },
     {
         "id": "region_grow_auto",
         "label": "Region Growing (Automatic, no seeds)",
-        "group": "Unsupervised Segmentation (K-means & Region Growing)",
+        "group": "Unsupervised Segmentation (Clustering & Region Growing)",
     },
 ]
 

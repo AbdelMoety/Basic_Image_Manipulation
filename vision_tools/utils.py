@@ -1,8 +1,11 @@
+import math
+import time
 from collections import deque
 
 import cv2
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from sklearn.cluster import AgglomerativeClustering, MeanShift, estimate_bandwidth
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -1348,3 +1351,140 @@ def draw_corners(gray, rows, cols, color):
     for r, c in zip(rows, cols):
         cv2.circle(canvas, (int(c), int(r)), 4, color, 1)
     return canvas
+
+
+
+# ==========================================
+# Agglomerative & Mean Shift segmentation (Agglomerative_MeanShift_segmentation.ipynb)
+# ==========================================
+# Same pipeline as the notebook: resize -> one feature vector per pixel (scaled to 0-1) -> cluster
+# -> paint every pixel with the mean colour of its cluster. A gray image gives a 1-D feature
+# (intensity); a colour image gives 3-D features (B, G, R - channel order does not change Euclidean
+# distances). Gray / colour is decided from the image itself, so the "Convert to grayscale" toggle
+# forces gray exactly as it does for K-means.
+
+CLUSTER_DEFAULT_WIDTH = 100         # notebook IMG_WIDTH
+CLUSTER_MIN_WIDTH = 32
+CLUSTER_MAX_WIDTH = 300
+CLUSTER_LINKAGES = ("ward", "average", "complete", "single")
+
+# Agglomerative clustering without a connectivity graph builds all pairwise distances
+# (N^2 / 2 doubles): 10 000 pixels is ~400 MB, so the image is capped.
+AGGLO_MAX_PIXELS = 10_000
+# Mean shift is far lighter on memory, but its cost grows with the number of seeds.
+MEANSHIFT_MAX_PIXELS = 30_000
+
+_CLUSTER_PANEL_MIN_W = 260          # keeps the panel titles readable on narrow images
+_CLUSTER_PANEL_TARGET = 400         # tiny working images are enlarged (nearest) to about this
+_CLUSTER_HEADER_H = 30
+_CLUSTER_GAP = 8
+
+
+def _cluster_prepare(img: np.ndarray, width: int, max_pixels: int):
+    """Resize (never enlarge) to `width`, then shrink further if over the pixel budget.
+    Returns (small uint8 image, is_gray, note)."""
+    if img.ndim == 3:
+        img = img[..., :3] if img.shape[2] >= 3 else img[..., 0]
+    h, w = img.shape[:2]
+
+    new_w = max(1, min(int(width), w))
+    new_h = max(1, int(round(h * new_w / w)))
+    note = ""
+    if new_w * new_h > max_pixels:
+        scale = math.sqrt(max_pixels / (new_w * new_h))
+        new_w, new_h = max(1, int(new_w * scale)), max(1, int(new_h * scale))
+        note = f" (reduced to fit the {max_pixels:,}-pixel limit of this method)"
+
+    small = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
+    small = np.ascontiguousarray(small, dtype=np.uint8)
+
+    # A 3-channel file whose channels are identical is a gray image.
+    is_gray = small.ndim == 2 or (
+        np.array_equal(small[..., 0], small[..., 1]) and np.array_equal(small[..., 1], small[..., 2])
+    )
+    if is_gray and small.ndim == 3:
+        small = np.ascontiguousarray(small[..., 0])
+    return small, is_gray, note
+
+
+def cluster_image_to_features(small: np.ndarray) -> np.ndarray:
+    """(H, W[, 3]) image -> (H*W, 1 or 3) table of pixels scaled to 0-1."""
+    return small.reshape(small.shape[0] * small.shape[1], -1).astype(np.float64) / 255.0
+
+
+def cluster_labels_to_image(labels: np.ndarray, small: np.ndarray) -> np.ndarray:
+    """Paint every pixel with the average colour of its cluster."""
+    flat = small.reshape(len(labels), -1).astype(np.float64)
+    _, inv = np.unique(labels, return_inverse=True)
+    counts = np.bincount(inv)
+    means = np.stack(
+        [np.bincount(inv, weights=flat[:, c]) / counts for c in range(flat.shape[1])], axis=1
+    )
+    return np.rint(means[inv]).astype(np.uint8).reshape(small.shape)
+
+
+def _cluster_figure(small: np.ndarray, segmented: np.ndarray, title: str) -> np.ndarray:
+    """Original | segmented, side by side (the notebook's show_results), as one BGR image."""
+    h, w = small.shape[:2]
+    scale = max(1, _CLUSTER_PANEL_TARGET // max(h, w))
+    panels = []
+    for im, caption in ((small, f"Original ({w}x{h})"), (segmented, title)):
+        bgr = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR) if im.ndim == 2 else im
+        big = cv2.resize(bgr, (w * scale, h * scale), interpolation=cv2.INTER_NEAREST)
+        pw = max(big.shape[1], _CLUSTER_PANEL_MIN_W)
+        panel = np.full((_CLUSTER_HEADER_H + big.shape[0], pw, 3), 32, dtype=np.uint8)
+        x0 = (pw - big.shape[1]) // 2
+        panel[_CLUSTER_HEADER_H:, x0:x0 + big.shape[1]] = big
+        cv2.putText(panel, caption, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (255, 255, 255), 1, cv2.LINE_AA)
+        panels.append(panel)
+    gap = np.full((panels[0].shape[0], _CLUSTER_GAP, 3), 32, dtype=np.uint8)
+    return np.hstack([panels[0], gap, panels[1]])
+
+
+def run_agglomerative(img: np.ndarray, n_clusters: int, linkage: str = "ward",
+                      width: int = CLUSTER_DEFAULT_WIDTH):
+    """Notebook section 4. Returns (figure image, info text)."""
+    small, is_gray, note = _cluster_prepare(img, width, AGGLO_MAX_PIXELS)
+    X = cluster_image_to_features(small)
+    if n_clusters > len(X):
+        raise ValueError(f"Number of clusters ({n_clusters}) is larger than the number of pixels ({len(X)}).")
+
+    t0 = time.perf_counter()
+    labels = AgglomerativeClustering(n_clusters=n_clusters, linkage=linkage).fit_predict(X)
+    elapsed = time.perf_counter() - t0
+
+    segmented = cluster_labels_to_image(labels, small)
+    h, w = small.shape[:2]
+    figure = _cluster_figure(small, segmented, f"Agglomerative ({n_clusters} clusters)")
+    info = (
+        f"Agglomerative clustering — {n_clusters} clusters, {linkage} linkage, "
+        f"{'gray (intensity)' if is_gray else 'colour (3 channels)'}, working size {w}×{h}px "
+        f"({w * h:,} pixels){note} | {elapsed:.2f}s"
+    )
+    return figure, info
+
+
+def run_meanshift(img: np.ndarray, quantile: float = 0.1, width: int = CLUSTER_DEFAULT_WIDTH):
+    """Notebook section 5. Returns (figure image, info text)."""
+    small, is_gray, note = _cluster_prepare(img, width, MEANSHIFT_MAX_PIXELS)
+    X = cluster_image_to_features(small)
+
+    t0 = time.perf_counter()
+    bandwidth = estimate_bandwidth(X, quantile=quantile, n_samples=500, random_state=0)
+    if bandwidth <= 0:                      # (almost) flat image: sklearn would refuse a 0 bandwidth
+        bandwidth = 1e-3
+        note += " — flat image, bandwidth set to 0.001"
+    labels = MeanShift(bandwidth=bandwidth, bin_seeding=True).fit_predict(X)
+    elapsed = time.perf_counter() - t0
+
+    n_found = len(np.unique(labels))
+    segmented = cluster_labels_to_image(labels, small)
+    h, w = small.shape[:2]
+    figure = _cluster_figure(small, segmented, f"Mean Shift ({n_found} clusters, bw={bandwidth:.2f})")
+    info = (
+        f"Mean Shift — {n_found} clusters found (quantile {quantile:g} → bandwidth {bandwidth:.3f}), "
+        f"{'gray (intensity)' if is_gray else 'colour (3 channels)'}, working size {w}×{h}px "
+        f"({w * h:,} pixels){note} | {elapsed:.2f}s"
+    )
+    return figure, info

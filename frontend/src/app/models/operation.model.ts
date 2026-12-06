@@ -19,6 +19,10 @@ export interface ProcessParams {
   convert_gray: boolean;
   harris_k: number;
   harris_thresh: number;
+  cl_k: number;
+  cl_linkage: string;
+  cl_quantile: number;
+  cl_width: number;
   lm_thresh: number;
   corner_sigma: number;
   corner_radius: number;
