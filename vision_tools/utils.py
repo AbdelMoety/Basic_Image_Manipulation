@@ -815,38 +815,32 @@ def threshold_img(img: np.ndarray, threshold: float) -> np.ndarray:
     return np.where(gray > threshold, 255, 0).astype(np.uint8)
 
 
+
+def _optimal_thresholding(scan , T_old ,  error):
+  G1 = scan[(scan <= T_old)]
+  G2 = scan[(scan > T_old )]
+
+
+  mean_1 = G1.mean()
+  mean_2 = G2.mean()
+
+  T_new = (mean_1 + mean_2) / 2
+
+  if np.abs(T_new - T_old) < error:
+    return T_new
+
+  return _optimal_thresholding(scan , T_new , error)
+
+
 def iter_threshold(img: np.ndarray, diff: float = 1e-3) -> float:
     """
     Computes optimal global threshold iteratively using cluster means.
     Optimized to operate on the 256-bin manual histogram in O(256) per iteration
     instead of scanning millions of pixels every loop iteration.
     """
-    gray = ensure_gray_from_bgr(img)
-    hist = manual_histogram(gray).astype(np.float64)
-    intensities = np.arange(256, dtype=np.float64)
+    T_old = img.mean()
+    return _optimal_thresholding(img , T_old ,  diff)
 
-    chosen_threshold = 0.0
-    current_threshold = (float(gray.min()) + float(gray.max())) / 2.0
-
-    while np.abs(current_threshold - chosen_threshold) > diff:
-        split = int(np.floor(current_threshold)) + 1
-
-        small_weights = hist[:split]
-        large_weights = hist[split:]
-
-        small_sum = small_weights.sum()
-        large_sum = large_weights.sum()
-
-        if small_sum == 0 or large_sum == 0:
-            break
-
-        smaller_mean = np.dot(intensities[:split], small_weights) / small_sum
-        larger_mean = np.dot(intensities[split:], large_weights) / large_sum
-
-        chosen_threshold = current_threshold
-        current_threshold = (larger_mean + smaller_mean) / 2.0
-
-    return float(chosen_threshold)
 
 
 def local_thresholding(image: np.ndarray, window_size: int = 15, C: float = 5.0) -> np.ndarray:
