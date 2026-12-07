@@ -5,10 +5,10 @@ from collections import deque
 import cv2
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from sklearn.cluster import AgglomerativeClustering, MeanShift, estimate_bandwidth
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from sklearn.cluster import AgglomerativeClustering, MeanShift, estimate_bandwidth
 
 
 # ==========================================
@@ -838,6 +838,7 @@ def iter_threshold(img: np.ndarray, diff: float = 1e-3) -> float:
     Optimized to operate on the 256-bin manual histogram in O(256) per iteration
     instead of scanning millions of pixels every loop iteration.
     """
+    img = ensure_gray_from_bgr(img)
     T_old = img.mean()
     return _optimal_thresholding(img , T_old ,  diff)
 
@@ -1349,7 +1350,7 @@ def draw_corners(gray, rows, cols, color):
 
 
 # ==========================================
-# Agglomerative & Mean Shift segmentation (Agglomerative_MeanShift_segmentation.ipynb)
+# Agglomerative & Mean Shift segmentation
 # ==========================================
 # Same pipeline as the notebook: resize -> one feature vector per pixel (scaled to 0-1) -> cluster
 # -> paint every pixel with the mean colour of its cluster. A gray image gives a 1-D feature
@@ -1357,7 +1358,7 @@ def draw_corners(gray, rows, cols, color):
 # distances). Gray / colour is decided from the image itself, so the "Convert to grayscale" toggle
 # forces gray exactly as it does for K-means.
 
-CLUSTER_DEFAULT_WIDTH = 100         # notebook IMG_WIDTH
+CLUSTER_DEFAULT_WIDTH = 100
 CLUSTER_MIN_WIDTH = 32
 CLUSTER_MAX_WIDTH = 300
 CLUSTER_LINKAGES = ("ward", "average", "complete", "single")
