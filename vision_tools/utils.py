@@ -8,7 +8,6 @@ from numpy.lib.stride_tricks import sliding_window_view
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from sklearn.cluster import AgglomerativeClustering, MeanShift, estimate_bandwidth
 
 
 # ==========================================
@@ -1437,16 +1436,70 @@ def _cluster_figure(small: np.ndarray, segmented: np.ndarray, title: str) -> np.
     return np.hstack([panels[0], gap, panels[1]])
 
 
+import time
+import numpy as np
+
+
+# ---------------------------------------------------------------- agglomerative
+
+def agglomerative_scratch(X, n_clusters, linkage="ward"):
+    """Bottom-up clustering using a distance matrix + Lance-Williams updates."""
+    n = len(X)
+
+    # pairwise distance matrix (squared distances for ward, plain for the others)
+    D = np.zeros((n, n))
+    for i in range(n):
+        d2 = ((X - X[i]) ** 2).sum(axis=1)
+        D[i] = d2 if linkage == "ward" else np.sqrt(d2)
+    np.fill_diagonal(D, np.inf)
+
+    sizes = np.ones(n)
+    active = np.ones(n, dtype=bool)
+    labels = np.arange(n)               # cluster id of every pixel
+    n_active = n
+
+    while n_active > n_clusters:
+        # find the closest pair of active clusters
+        idx = np.argmin(D)
+        i, j = divmod(idx, n)
+
+        # update distances from the new cluster (stored in slot i) to all others
+        for k in range(n):
+            if not active[k] or k == i or k == j:
+                continue
+            dik, djk, dij = D[i, k], D[j, k], D[i, j]
+            ni, nj, nk = sizes[i], sizes[j], sizes[k]
+            if linkage == "single":
+                new = min(dik, djk)
+            elif linkage == "complete":
+                new = max(dik, djk)
+            elif linkage == "average":
+                new = (ni * dik + nj * djk) / (ni + nj)
+            else:  # ward
+                new = ((ni + nk) * dik + (nj + nk) * djk - nk * dij) / (ni + nj + nk)
+            D[i, k] = D[k, i] = new
+
+        # merge j into i and deactivate j
+        sizes[i] += sizes[j]
+        labels[labels == j] = i
+        active[j] = False
+        D[j, :] = np.inf
+        D[:, j] = np.inf
+        n_active -= 1
+
+    # relabel to 0..n_clusters-1
+    _, labels = np.unique(labels, return_inverse=True)
+    return labels
+
+
 def run_agglomerative(img: np.ndarray, n_clusters: int, linkage: str = "ward",
                       width: int = CLUSTER_DEFAULT_WIDTH):
     """Notebook section 4. Returns (figure image, info text)."""
     small, is_gray, note = _cluster_prepare(img, width, AGGLO_MAX_PIXELS)
-    X = cluster_image_to_features(small)
-    if n_clusters > len(X):
-        raise ValueError(f"Number of clusters ({n_clusters}) is larger than the number of pixels ({len(X)}).")
+    X = cluster_image_to_features(small).astype(float)
 
     t0 = time.perf_counter()
-    labels = AgglomerativeClustering(n_clusters=n_clusters, linkage=linkage).fit_predict(X)
+    labels = agglomerative_scratch(X, n_clusters, linkage)
     elapsed = time.perf_counter() - t0
 
     segmented = cluster_labels_to_image(labels, small)
@@ -1460,17 +1513,69 @@ def run_agglomerative(img: np.ndarray, n_clusters: int, linkage: str = "ward",
     return figure, info
 
 
+# ------------------------------------------------------------------- mean shift
+
+def estimate_bandwidth_scratch(X, quantile=0.1, n_samples=500, seed=0):
+    """Mean distance to the k-th nearest neighbour, k = quantile * n."""
+    rng = np.random.RandomState(seed)
+    n = len(X)
+    k = max(1, int(n * quantile))
+    sample = X[rng.permutation(n)[:n_samples]]
+    total = 0.0
+    for p in sample:
+        dists = np.sqrt(((X - p) ** 2).sum(axis=1))
+        total += np.sort(dists)[min(k, n - 1)]
+    return total / len(sample)
+
+
+def meanshift_scratch(X, bandwidth, max_iter=300):
+    """Flat-kernel mean shift with bin seeding."""
+    # seeds: one point per occupied grid cell (cell size = bandwidth)
+    bins = np.round(X / bandwidth).astype(int)
+    _, first = np.unique(bins, axis=0, return_index=True)
+    seeds = X[first]
+
+    # shift every seed towards the mean of the points within `bandwidth`
+    modes = []
+    for point in seeds:
+        for _ in range(max_iter):
+            near = X[np.sqrt(((X - point) ** 2).sum(axis=1)) < bandwidth]
+            if len(near) == 0:
+                break
+            new_point = near.mean(axis=0)
+            moved = np.linalg.norm(new_point - point)
+            point = new_point
+            if moved < 1e-3 * bandwidth:
+                break
+        count = int((np.sqrt(((X - point) ** 2).sum(axis=1)) < bandwidth).sum())
+        modes.append((count, point))
+
+    # merge modes closer than bandwidth, keeping the most populated first
+    modes.sort(key=lambda m: -m[0])
+    centers = []
+    for count, point in modes:
+        if all(np.linalg.norm(point - c) >= bandwidth for c in centers):
+            centers.append(point)
+    centers = np.array(centers)
+
+    # assign each pixel to its nearest centre
+    labels = np.zeros(len(X), dtype=int)
+    for i, x in enumerate(X):
+        labels[i] = np.argmin(((centers - x) ** 2).sum(axis=1))
+    return labels
+
+
 def run_meanshift(img: np.ndarray, quantile: float = 0.1, width: int = CLUSTER_DEFAULT_WIDTH):
     """Notebook section 5. Returns (figure image, info text)."""
     small, is_gray, note = _cluster_prepare(img, width, MEANSHIFT_MAX_PIXELS)
-    X = cluster_image_to_features(small)
+    X = cluster_image_to_features(small).astype(float)
 
     t0 = time.perf_counter()
-    bandwidth = estimate_bandwidth(X, quantile=quantile, n_samples=500, random_state=0)
-    if bandwidth <= 0:                      # (almost) flat image: sklearn would refuse a 0 bandwidth
+    bandwidth = estimate_bandwidth_scratch(X, quantile=quantile)
+    if bandwidth <= 0:                      # flat image
         bandwidth = 1e-3
         note += " — flat image, bandwidth set to 0.001"
-    labels = MeanShift(bandwidth=bandwidth, bin_seeding=True).fit_predict(X)
+    labels = meanshift_scratch(X, bandwidth)
     elapsed = time.perf_counter() - t0
 
     n_found = len(np.unique(labels))
