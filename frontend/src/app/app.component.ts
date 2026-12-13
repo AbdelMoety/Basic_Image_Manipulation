@@ -32,6 +32,8 @@ const AUTO_GRAY_OPS = new Set([
   'sift_match_ncc',
   'harris',
   'lambda_minus',
+  'face_detect',
+  'face_crops',
 ]);
 
 /** SIFT works on grayscale; the conversion happens on the server. */
@@ -53,7 +55,10 @@ const LOCAL_OPS = new Set(['local_threshold', 'local_threshold_mean']);
 const CORNER_OPS = new Set(['harris', 'lambda_minus']);
 
 /** Outputs that are annotated figures/charts: viewable and savable, but not reusable as an input. */
-const FIGURE_OPS = new Set(['plot_histograms', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS]);
+/** Viola-Jones face detection: gray conversion happens on the server. The cropped-faces sheet is a figure; the boxed image is a normal image. */
+const FACE_OPS = new Set(['face_detect', 'face_crops']);
+
+const FIGURE_OPS = new Set(['plot_histograms', 'face_crops', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -145,6 +150,11 @@ export class AppComponent implements OnInit {
     cl_linkage: 'ward',
     cl_quantile: 0.1,
     cl_width: 100,
+    face_scale: 1.1,
+    face_neighbors: 15,
+    face_min_size: 30,
+    face_equalize: true,
+    face_profile: true,
   };
 
   /** Shapes to detect on the Manual Canny edge map (any combination, or none). */
@@ -261,6 +271,10 @@ export class AppComponent implements OnInit {
   get showMeanShift(): boolean {
     return this.op === 'meanshift_seg';
   }
+  /** Both face operations share the Viola-Jones detector settings. */
+  get showFace(): boolean {
+    return FACE_OPS.has(this.op);
+  }
   get showCorner(): boolean {
     return CORNER_OPS.has(this.op);
   }
@@ -363,7 +377,7 @@ export class AppComponent implements OnInit {
       this.showKernel || this.showSigma || this.showCannyThresh || this.showThresh ||
       this.showIterDiff || this.showLocal || this.showNoise || this.showSaltPepper ||
       this.showHough || this.showCircles || this.showEllipses || this.needsContour || this.showUniform || this.showCutoffLow || this.showCutoffHigh || this.showHybridWeights ||
-      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showGrayToggle
+      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showFace || this.showGrayToggle
     );
   }
 
@@ -642,6 +656,15 @@ export class AppComponent implements OnInit {
     if (this.showAgglo) {
       form.append('cl_linkage', this.params.cl_linkage);
     }
+    if (this.showFace) {
+      // Checkboxes: the backend treats a missing field as "off".
+      if (this.params.face_equalize) {
+        form.append('face_equalize', 'on');
+      }
+      if (this.params.face_profile) {
+        form.append('face_profile', 'on');
+      }
+    }
 
     const numericKeys: (keyof ProcessParams)[] = [
       'kernel_size', 'sigma', 'canny_low', 'canny_high', 'thresh_val', 'iter_diff', 'local_win', 'local_c', 'spec_classes',
@@ -654,6 +677,7 @@ export class AppComponent implements OnInit {
       'harris_k', 'harris_thresh', 'lm_thresh', 'corner_sigma', 'corner_radius', 'corner_max_size',
       'seg_k', 'seg_spatial', 'seg_max_size', 'rg_thresh', 'rg_connectivity', 'rg_min_pct',
       'cl_k', 'cl_quantile', 'cl_width',
+      'face_scale', 'face_neighbors', 'face_min_size',
     ];
     for (const key of numericKeys) {
       const value = this.params[key];

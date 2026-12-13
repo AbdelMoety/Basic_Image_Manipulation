@@ -168,6 +168,16 @@ OPERATIONS = [
         "label": "Region Growing (Automatic, no seeds)",
         "group": "Unsupervised Segmentation (Clustering & Region Growing)",
     },
+    {
+        "id": "face_detect",
+        "label": "Face Detection (Viola-Jones) - Boxes",
+        "group": "Face Detection (Viola-Jones)",
+    },
+    {
+        "id": "face_crops",
+        "label": "Face Detection (Viola-Jones) - Cropped Faces (100x100 gray)",
+        "group": "Face Detection (Viola-Jones)",
+    },
 ]
 
 

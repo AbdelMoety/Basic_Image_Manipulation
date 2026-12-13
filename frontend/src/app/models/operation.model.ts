@@ -79,6 +79,11 @@ export interface ProcessParams {
   rg_criterion: string;
   rg_connectivity: number;
   rg_min_pct: number;
+  face_scale: number;
+  face_neighbors: number;
+  face_min_size: number;
+  face_equalize: boolean;
+  face_profile: boolean;
 }
 
 /** The two output windows. */

@@ -10,9 +10,11 @@ from . import image_store
 from . import sift
 from . import unsupervised_seg
 from . import spectral_local
+from . import face_detection
 
 VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
+FACE_OPS = ("face_detect", "face_crops")                         # face_detection_viola_jones.ipynb (code in face_detection.py)
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
 CLUSTER_SEG_OPS = ("agglo_seg", "meanshift_seg")                     # Agglomerative_MeanShift_segmentation.ipynb (code in utils.py)
@@ -171,6 +173,11 @@ def process_image_upload(request_files, request_post):
     cl_linkage = request_post.get("cl_linkage") or "ward"
     cl_quantile = float(request_post.get("cl_quantile") or 0.1)
     cl_width = int(float(request_post.get("cl_width") or utils.CLUSTER_DEFAULT_WIDTH))
+    face_scale = float(request_post.get("face_scale") or face_detection.DEFAULT_SCALE_FACTOR)
+    face_neighbors = int(float(request_post.get("face_neighbors") or face_detection.DEFAULT_MIN_NEIGHBORS))
+    face_min_size = int(float(request_post.get("face_min_size") or face_detection.DEFAULT_MIN_SIZE))
+    face_equalize = request_post.get("face_equalize") in ("on", "true", "1", True)
+    face_profile = request_post.get("face_profile") in ("on", "true", "1", True)
 
     if kernel_size < 3:
         kernel_size = 3
@@ -603,6 +610,14 @@ def process_image_upload(request_files, request_post):
                 result_img, context["info"] = utils.run_meanshift(
                     img1_work, quantile=cl_quantile, width=cl_width
                 )
+
+        elif operation in FACE_OPS:
+            # Viola-Jones face detection (notebook code in face_detection.py). The cascades work on gray,
+            # which is converted inside; the colour upload is what the boxes are drawn on.
+            run_face = face_detection.run_face_detect if operation == "face_detect" else face_detection.run_face_crops
+            result_img, context["info"] = run_face(
+                img1, face_scale, face_neighbors, face_min_size, face_equalize, face_profile
+            )
 
         elif operation in CORNER_OPS:
             if corner_sigma <= 0:
