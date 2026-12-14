@@ -17,6 +17,10 @@ PART 2 -- web glue
       named after the person, e.g. ``s12.jpg``). It is shown next to the new image when a match is found.
     * ``run_face_recognize`` / ``run_eigenfaces_view`` take the decoded upload and return
       ``(picture, info text)`` like every other ``run_*`` function in this package.
+
+PART 3 -- performance evaluation
+    * ``evaluate_model`` / ``run_face_roc`` report how good the recogniser is (ROC curve, AUC, EER,
+      rank-1 accuracy). They need no uploaded image: they evaluate the saved model itself.
 """
 import os
 import threading
@@ -25,6 +29,8 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from PIL import Image
 
 from .unsupervised_seg import _montage, _titled
@@ -234,4 +240,91 @@ def run_eigenfaces_view(img):
     info = (f"Eigenfaces — mean face and the first {min(N_EIGENFACES_SHOWN, k)} of {k} eigenfaces; the new image "
             f"is projected on all {k} and rebuilt from them (RMS error {err:.4f} on a 0-1 scale) | "
             f"{elapsed * 1000:.0f} ms")
+    return picture, info
+
+
+# =====================================================================================================
+#                                   PERFORMANCE EVALUATION (ROC)
+# =====================================================================================================
+def evaluate_model(model):
+    """Genuine / impostor distances between all pairs of known faces, ROC, AUC, EER and rank-1 accuracy.
+
+    A pair of faces of the SAME person gives a genuine distance, a pair of DIFFERENT people an impostor
+    distance. Accepting every pair whose distance is <= t gives one point of the ROC curve:
+    TPR = share of genuine pairs accepted, FPR = share of impostor pairs accepted.
+    """
+    W = model["train_weights"].astype(np.float64)
+    labels = np.asarray(model["train_labels"]).astype(int)
+    n = len(W)
+    sq = (W ** 2).sum(1)
+    D = np.sqrt(np.maximum(sq[:, None] + sq[None, :] - 2 * W @ W.T, 0))
+
+    iu = np.triu_indices(n, 1)
+    dist = D[iu]
+    same = labels[iu[0]] == labels[iu[1]]
+    genuine, impostor = np.sort(dist[same]), np.sort(dist[~same])
+    if len(genuine) == 0 or len(impostor) == 0:
+        raise ValueError("The model needs at least two people and two images of one person to draw a ROC curve.")
+
+    t = np.concatenate([[-1.0], np.unique(dist)])               # t = -1 accepts nothing -> point (0, 0)
+    tpr = np.searchsorted(genuine, t, side="right") / len(genuine)
+    fpr = np.searchsorted(impostor, t, side="right") / len(impostor)
+    auc = float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2))
+
+    fnr = 1 - tpr
+    k = int(np.argmin(np.abs(fnr - fpr)))
+    eer = float((fnr[k] + fpr[k]) / 2)
+    best = int(np.argmax(tpr - fpr))
+
+    # rank-1: the nearest OTHER face has the same identity (only people with >= 2 images can be tested)
+    np.fill_diagonal(D, np.inf)
+    counts = np.bincount(labels)
+    testable = counts[labels] >= 2
+    rank1 = float((labels[D.argmin(1)] == labels)[testable].mean()) if testable.any() else float("nan")
+
+    return dict(genuine=genuine, impostor=impostor, t=t, tpr=tpr, fpr=fpr, auc=auc, eer=eer,
+                eer_thr=float(t[k]), eer_point=(float(fpr[k]), float(tpr[k])),
+                best_thr=float(t[best]), rank1=rank1, n_images=n, n_people=len(counts))
+
+
+def run_face_roc(threshold=DEFAULT_THRESHOLD):
+    """Report the performance of the eigenfaces recogniser and plot its ROC curve. Returns (BGR picture, info)."""
+    if not 0 < threshold <= MAX_THRESHOLD:
+        raise ValueError(f"Distance threshold: need a value above 0 and at most {MAX_THRESHOLD:g}.")
+    model = load_model()
+    t0 = time.perf_counter()
+    with _LOCK:
+        r = evaluate_model(model)
+    g, imp = r["genuine"], r["impostor"]
+    tpr_op, fpr_op = float((g <= threshold).mean()), float((imp <= threshold).mean())
+
+    fig = Figure(figsize=(11, 4.6), dpi=100)                       # Figure + Agg canvas: no pyplot, thread-safe
+    canvas = FigureCanvasAgg(fig)
+    ax1, ax2 = fig.subplots(1, 2)
+    ax1.plot(r["fpr"], r["tpr"], color="#b89200", lw=2, label=f"ROC (AUC = {r['auc']:.3f})")
+    ax1.plot([0, 1], [0, 1], "--", color="gray", label="chance")
+    ax1.scatter(*r["eer_point"], color="red", zorder=3, label=f"EER = {r['eer'] * 100:.1f}%")
+    ax1.scatter([fpr_op], [tpr_op], color="green", marker="s", zorder=3, label=f"threshold {threshold:g}")
+    ax1.set(xlabel="False positive rate (impostors accepted)", ylabel="True positive rate (genuine accepted)",
+            title="ROC curve", xlim=(0, 1), ylim=(0, 1.02))
+    ax1.grid(alpha=0.3)
+    ax1.legend(loc="lower right")
+
+    bins = np.linspace(0, max(g.max(), imp.max()), 50)
+    ax2.hist(g, bins=bins, alpha=0.6, density=True, color="green", label="same person")
+    ax2.hist(imp, bins=bins, alpha=0.6, density=True, color="red", label="different people")
+    ax2.axvline(threshold, color="black", ls="--", label=f"threshold {threshold:g}")
+    ax2.set(xlabel="Distance in face space", ylabel="Density", title="Genuine vs impostor distances")
+    ax2.grid(alpha=0.3)
+    ax2.legend()
+    fig.tight_layout()
+    canvas.draw()
+    picture = cv2.cvtColor(np.asarray(canvas.buffer_rgba()), cv2.COLOR_RGBA2BGR)
+    elapsed = time.perf_counter() - t0
+
+    info = (f"Eigenfaces performance — AUC {r['auc']:.3f}, EER {r['eer'] * 100:.1f}% (at distance {r['eer_thr']:.2f}), "
+            f"rank-1 accuracy {r['rank1'] * 100:.1f}% | at threshold {threshold:g}: TPR {tpr_op * 100:.1f}%, "
+            f"FPR {fpr_op * 100:.1f}% | best threshold (max TPR−FPR) {r['best_thr']:.2f} | "
+            f"{len(g):,} genuine and {len(imp):,} impostor pairs from {r['n_images']} faces of {r['n_people']} people "
+            f"(measured on the training faces) | {elapsed * 1000:.0f} ms")
     return picture, info

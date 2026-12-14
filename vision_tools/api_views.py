@@ -188,6 +188,11 @@ OPERATIONS = [
         "label": "Eigenfaces & Reconstruction (PCA)",
         "group": "Face Recognition (PCA / Eigenfaces)",
     },
+    {
+        "id": "face_roc",
+        "label": "Report Performance & Plot ROC Curve",
+        "group": "Face Recognition Performance",
+    },
 ]
 
 

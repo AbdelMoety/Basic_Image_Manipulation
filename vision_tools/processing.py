@@ -17,6 +17,7 @@ VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 FACE_OPS = ("face_detect", "face_crops")                         # face_detection_viola_jones.ipynb (code in face_detection.py)
 FACE_REC_OPS = ("face_recognize", "eigenfaces_view")             # CV_FP.ipynb (code in face_recognition_pca.py)
+FACE_EVAL_OPS = ("face_roc",)                                    # performance report + ROC curve (no input image needed)
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
 CLUSTER_SEG_OPS = ("agglo_seg", "meanshift_seg")                     # Agglomerative_MeanShift_segmentation.ipynb (code in utils.py)
@@ -95,6 +96,19 @@ def process_image_upload(request_files, request_post):
     fs = FileSystemStorage()
     operation = request_post.get("filter_type", "sobel")
     apply_gray = request_post.get("convert_gray") in ("on", "true", "1", True)
+
+    # Model evaluation (ROC curve): works on the saved eigenfaces model, so NO input image is needed.
+    # It must run before the "primary image is required" check below.
+    if operation in FACE_EVAL_OPS:
+        try:
+            thr = float(request_post.get("face_rec_threshold") or face_recognition_pca.DEFAULT_THRESHOLD)
+            result_img, context["info"] = face_recognition_pca.run_face_roc(thr)
+            out_filename = f"processed_{operation}_{uuid.uuid4().hex[:8]}.png"
+            cv2.imwrite(fs.path(out_filename), result_img)
+            context["processed_image"] = fs.url(out_filename)
+        except Exception as e:
+            context["error"] = f"Error processing image: {str(e)}"
+        return context
 
     # Re-use an already-uploaded image (image_id) or save a new upload once (de-duplicated by content).
     src = image_store.resolve(fs, request_files, request_post, "image", "image_id")

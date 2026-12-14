@@ -36,6 +36,7 @@ const AUTO_GRAY_OPS = new Set([
   'face_crops',
   'face_recognize',
   'eigenfaces_view',
+  'face_roc',
 ]);
 
 /** SIFT works on grayscale; the conversion happens on the server. */
@@ -63,7 +64,10 @@ const FACE_OPS = new Set(['face_detect', 'face_crops']);
 /** PCA / Eigenfaces face recognition (CV_FP.ipynb): the server converts to gray and resizes to the model's size. Both results are figures. */
 const FACE_REC_OPS = new Set(['face_recognize', 'eigenfaces_view']);
 
-const FIGURE_OPS = new Set(['plot_histograms', 'face_crops', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS, ...FACE_REC_OPS]);
+/** Model evaluation (ROC curve): needs no input image, the result is a figure. */
+const EVAL_OPS = new Set(['face_roc']);
+
+const FIGURE_OPS = new Set(['plot_histograms', 'face_crops', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS, ...FACE_REC_OPS, ...EVAL_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -288,6 +292,10 @@ export class AppComponent implements OnInit {
   get showFaceRecThreshold(): boolean {
     return this.op === 'face_recognize';
   }
+  /** Performance report + ROC curve of the saved eigenfaces model (no input image needed). */
+  get showRoc(): boolean {
+    return EVAL_OPS.has(this.op);
+  }
   get showCorner(): boolean {
     return CORNER_OPS.has(this.op);
   }
@@ -390,7 +398,7 @@ export class AppComponent implements OnInit {
       this.showKernel || this.showSigma || this.showCannyThresh || this.showThresh ||
       this.showIterDiff || this.showLocal || this.showNoise || this.showSaltPepper ||
       this.showHough || this.showCircles || this.showEllipses || this.needsContour || this.showUniform || this.showCutoffLow || this.showCutoffHigh || this.showHybridWeights ||
-      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showFace || this.showFaceRec || this.showGrayToggle
+      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showFace || this.showFaceRec || this.showRoc || this.showGrayToggle
     );
   }
 
@@ -597,7 +605,8 @@ export class AppComponent implements OnInit {
   }
 
   async process(): Promise<void> {
-    if (!this.primaryFile) {
+    // The ROC report evaluates the saved model, so it is the only operation that needs no input image.
+    if (!this.primaryFile && !this.showRoc) {
       this.error = 'Upload Image 1 first.';
       return;
     }
@@ -619,16 +628,16 @@ export class AppComponent implements OnInit {
     }
 
     this.loading = true;
-    const primaryFile: File = this.primaryFile;
+    const primaryFile = this.primaryFile;
     const secondaryFile = this.secondaryFile;
     // Usually already uploaded when the file was picked; otherwise this just awaits that upload.
-    const primaryId = this.primaryId ?? (await this.primaryUpload);
+    const primaryId = primaryFile ? (this.primaryId ?? (await this.primaryUpload)) : null;
     const secondaryId = secondaryFile ? (this.secondaryId ?? (await this.secondaryUpload)) : null;
 
     const form = new FormData();
     if (primaryId) {
       form.append('image_id', primaryId);
-    } else {
+    } else if (primaryFile) {
       form.append('image', primaryFile); // upload failed or unavailable: fall back to sending the file
     }
     if (secondaryFile) {
