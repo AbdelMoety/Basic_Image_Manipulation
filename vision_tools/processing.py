@@ -11,10 +11,12 @@ from . import sift
 from . import unsupervised_seg
 from . import spectral_local
 from . import face_detection
+from . import face_recognition_pca
 
 VALID_DETECTIONS = ("lines", "circles", "ellipses")
 CORNER_OPS = ("harris", "lambda_minus")
 FACE_OPS = ("face_detect", "face_crops")                         # face_detection_viola_jones.ipynb (code in face_detection.py)
+FACE_REC_OPS = ("face_recognize", "eigenfaces_view")             # CV_FP.ipynb (code in face_recognition_pca.py)
 SIFT_OPS = ("sift_scale_space", "sift_keypoints", "sift_match_ssd", "sift_match_ncc")
 SEG_OPS = ("kmeans_seg", "region_grow_seeded", "region_grow_auto")
 CLUSTER_SEG_OPS = ("agglo_seg", "meanshift_seg")                     # Agglomerative_MeanShift_segmentation.ipynb (code in utils.py)
@@ -178,6 +180,7 @@ def process_image_upload(request_files, request_post):
     face_min_size = int(float(request_post.get("face_min_size") or face_detection.DEFAULT_MIN_SIZE))
     face_equalize = request_post.get("face_equalize") in ("on", "true", "1", True)
     face_profile = request_post.get("face_profile") in ("on", "true", "1", True)
+    face_rec_threshold = float(request_post.get("face_rec_threshold") or face_recognition_pca.DEFAULT_THRESHOLD)
 
     if kernel_size < 3:
         kernel_size = 3
@@ -618,6 +621,16 @@ def process_image_upload(request_files, request_post):
             result_img, context["info"] = run_face(
                 img1, face_scale, face_neighbors, face_min_size, face_equalize, face_profile
             )
+
+        elif operation in FACE_REC_OPS:
+            # Eigenfaces / PCA face recognition (CV_FP.ipynb, code in face_recognition_pca.py).
+            # The saved model is loaded once; the notebook converts to gray itself, so the colour upload is used.
+            if operation == "face_recognize":
+                result_img, context["info"] = face_recognition_pca.run_face_recognize(
+                    img1, threshold=face_rec_threshold
+                )
+            else:
+                result_img, context["info"] = face_recognition_pca.run_eigenfaces_view(img1)
 
         elif operation in CORNER_OPS:
             if corner_sigma <= 0:

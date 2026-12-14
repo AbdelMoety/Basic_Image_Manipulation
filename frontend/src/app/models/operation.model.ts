@@ -84,6 +84,7 @@ export interface ProcessParams {
   face_min_size: number;
   face_equalize: boolean;
   face_profile: boolean;
+  face_rec_threshold: number;
 }
 
 /** The two output windows. */

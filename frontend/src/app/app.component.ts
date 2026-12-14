@@ -34,6 +34,8 @@ const AUTO_GRAY_OPS = new Set([
   'lambda_minus',
   'face_detect',
   'face_crops',
+  'face_recognize',
+  'eigenfaces_view',
 ]);
 
 /** SIFT works on grayscale; the conversion happens on the server. */
@@ -58,7 +60,10 @@ const CORNER_OPS = new Set(['harris', 'lambda_minus']);
 /** Viola-Jones face detection: gray conversion happens on the server. The cropped-faces sheet is a figure; the boxed image is a normal image. */
 const FACE_OPS = new Set(['face_detect', 'face_crops']);
 
-const FIGURE_OPS = new Set(['plot_histograms', 'face_crops', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS]);
+/** PCA / Eigenfaces face recognition (CV_FP.ipynb): the server converts to gray and resizes to the model's size. Both results are figures. */
+const FACE_REC_OPS = new Set(['face_recognize', 'eigenfaces_view']);
+
+const FIGURE_OPS = new Set(['plot_histograms', 'face_crops', ...SIFT_OPS, ...CORNER_OPS, ...SEG_OPS, ...CLUSTER_OPS, ...SPECTRAL_OPS, ...FACE_REC_OPS]);
 
 const MAX_RUNS = 30;
 
@@ -155,6 +160,7 @@ export class AppComponent implements OnInit {
     face_min_size: 30,
     face_equalize: true,
     face_profile: true,
+    face_rec_threshold: 10,
   };
 
   /** Shapes to detect on the Manual Canny edge map (any combination, or none). */
@@ -275,6 +281,13 @@ export class AppComponent implements OnInit {
   get showFace(): boolean {
     return FACE_OPS.has(this.op);
   }
+  /** Both eigenfaces operations use the saved PCA model; only recognition needs the distance threshold. */
+  get showFaceRec(): boolean {
+    return FACE_REC_OPS.has(this.op);
+  }
+  get showFaceRecThreshold(): boolean {
+    return this.op === 'face_recognize';
+  }
   get showCorner(): boolean {
     return CORNER_OPS.has(this.op);
   }
@@ -377,7 +390,7 @@ export class AppComponent implements OnInit {
       this.showKernel || this.showSigma || this.showCannyThresh || this.showThresh ||
       this.showIterDiff || this.showLocal || this.showNoise || this.showSaltPepper ||
       this.showHough || this.showCircles || this.showEllipses || this.needsContour || this.showUniform || this.showCutoffLow || this.showCutoffHigh || this.showHybridWeights ||
-      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showFace || this.showGrayToggle
+      this.showSift || this.showCorner || this.showSeg || this.showCluster || this.showFace || this.showFaceRec || this.showGrayToggle
     );
   }
 
@@ -677,7 +690,7 @@ export class AppComponent implements OnInit {
       'harris_k', 'harris_thresh', 'lm_thresh', 'corner_sigma', 'corner_radius', 'corner_max_size',
       'seg_k', 'seg_spatial', 'seg_max_size', 'rg_thresh', 'rg_connectivity', 'rg_min_pct',
       'cl_k', 'cl_quantile', 'cl_width',
-      'face_scale', 'face_neighbors', 'face_min_size',
+      'face_scale', 'face_neighbors', 'face_min_size', 'face_rec_threshold',
     ];
     for (const key of numericKeys) {
       const value = this.params[key];

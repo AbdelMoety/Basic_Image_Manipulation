@@ -178,6 +178,16 @@ OPERATIONS = [
         "label": "Face Detection (Viola-Jones) - Cropped Faces (100x100 gray)",
         "group": "Face Detection (Viola-Jones)",
     },
+    {
+        "id": "face_recognize",
+        "label": "Recognize Face (PCA / Eigenfaces)",
+        "group": "Face Recognition (PCA / Eigenfaces)",
+    },
+    {
+        "id": "eigenfaces_view",
+        "label": "Eigenfaces & Reconstruction (PCA)",
+        "group": "Face Recognition (PCA / Eigenfaces)",
+    },
 ]
 
 
